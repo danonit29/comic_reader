@@ -180,40 +180,22 @@
                 <!-- Play 3 crisp attention-grabbing wiggles (0.7s x 3 = 2.1s) then rest at 0% GPU -->
                 <Animation Duration="0:0:0.7" IterationCount="3" Easing="CubicEaseInOut">
                     <KeyFrame Cue="0%">
-                        <Setter Property="RotateTransform.Angle" Value="0" />
-                        <Setter Property="TranslateTransform.Y" Value="0" />
-                        <Setter Property="ScaleTransform.ScaleX" Value="1.0" />
-                        <Setter Property="ScaleTransform.ScaleY" Value="1.0" />
+                        <Setter Property="RenderTransform" Value="rotate(0deg) translateY(0px) scale(1.0)" />
                     </KeyFrame>
                     <KeyFrame Cue="20%">
-                        <Setter Property="RotateTransform.Angle" Value="-14" />
-                        <Setter Property="TranslateTransform.Y" Value="-2" />
-                        <Setter Property="ScaleTransform.ScaleX" Value="1.12" />
-                        <Setter Property="ScaleTransform.ScaleY" Value="1.12" />
+                        <Setter Property="RenderTransform" Value="rotate(-14deg) translateY(-2px) scale(1.12)" />
                     </KeyFrame>
                     <KeyFrame Cue="45%">
-                        <Setter Property="RotateTransform.Angle" Value="14" />
-                        <Setter Property="TranslateTransform.Y" Value="-3" />
-                        <Setter Property="ScaleTransform.ScaleX" Value="1.12" />
-                        <Setter Property="ScaleTransform.ScaleY" Value="1.12" />
+                        <Setter Property="RenderTransform" Value="rotate(14deg) translateY(-3px) scale(1.12)" />
                     </KeyFrame>
                     <KeyFrame Cue="70%">
-                        <Setter Property="RotateTransform.Angle" Value="-10" />
-                        <Setter Property="TranslateTransform.Y" Value="-2" />
-                        <Setter Property="ScaleTransform.ScaleX" Value="1.08" />
-                        <Setter Property="ScaleTransform.ScaleY" Value="1.08" />
+                        <Setter Property="RenderTransform" Value="rotate(-10deg) translateY(-2px) scale(1.08)" />
                     </KeyFrame>
                     <KeyFrame Cue="88%">
-                        <Setter Property="RotateTransform.Angle" Value="8" />
-                        <Setter Property="TranslateTransform.Y" Value="-1" />
-                        <Setter Property="ScaleTransform.ScaleX" Value="1.04" />
-                        <Setter Property="ScaleTransform.ScaleY" Value="1.04" />
+                        <Setter Property="RenderTransform" Value="rotate(8deg) translateY(-1px) scale(1.04)" />
                     </KeyFrame>
                     <KeyFrame Cue="100%">
-                        <Setter Property="RotateTransform.Angle" Value="0" />
-                        <Setter Property="TranslateTransform.Y" Value="0" />
-                        <Setter Property="ScaleTransform.ScaleX" Value="1.0" />
-                        <Setter Property="ScaleTransform.ScaleY" Value="1.0" />
+                        <Setter Property="RenderTransform" Value="rotate(0deg) translateY(0px) scale(1.0)" />
                     </KeyFrame>
                 </Animation>
             </Style.Animations>
