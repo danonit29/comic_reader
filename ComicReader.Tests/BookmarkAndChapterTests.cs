@@ -490,6 +490,327 @@ namespace ComicReader.Tests
             vmSingle.Cleanup();
         }
 
+        [Fact]
+        public void Test10_FileService_DetectsExtensionlessZipAndPdfByMagicBytes()
+        {
+            var fileService = new FileService();
+
+            // Extensionless ZIP file (as returned by some Android SAF providers)
+            string noExtZip = Path.Combine(_tempRoot, "OnePiece_Vol1_NoExt");
+            using (FileStream fs = File.Create(noExtZip))
+            using (var archive = new ZipArchive(fs, ZipArchiveMode.Create))
+            {
+                ZipArchiveEntry entry = archive.CreateEntry("001.jpg");
+                using Stream s = entry.Open();
+                s.WriteByte(0xFF);
+            }
+
+            Assert.Equal(ComicFormat.Zip, fileService.DetectFormat(noExtZip));
+
+            // Extensionless PDF file
+            string noExtPdf = Path.Combine(_tempRoot, "SoloLeveling_Vol1_NoExt");
+            WriteMinimalPdf(noExtPdf, pageCount: 3);
+
+            Assert.Equal(ComicFormat.Pdf, fileService.DetectFormat(noExtPdf));
+
+            // Unknown binary file should still return Unknown
+            string unknownBin = Path.Combine(_tempRoot, "RandomFile_NoExt");
+            File.WriteAllBytes(unknownBin, new byte[] { 0x01, 0x02, 0x03, 0x04, 0x05 });
+            Assert.Equal(ComicFormat.Unknown, fileService.DetectFormat(unknownBin));
+        }
+
+        [Fact]
+        public void Test11_UpdateService_StrictlyFiltersOfficialReleasesAndIgnoresBetaOrDraft()
+        {
+            const string mockReleasesJson = """
+            [
+              {
+                "tag_name": "v2.0.0",
+                "draft": true,
+                "prerelease": false,
+                "name": "Draft Release",
+                "body": "Should be ignored because draft is true",
+                "assets": [
+                  { "name": "com.ComicReader.DQ-Signed.apk", "browser_download_url": "https://example.com/v2.0.0.apk", "size": 65000000 }
+                ]
+              },
+              {
+                "tag_name": "v1.9.0",
+                "draft": false,
+                "prerelease": true,
+                "name": "Prerelease",
+                "body": "Should be ignored because prerelease is true",
+                "assets": [
+                  { "name": "com.ComicReader.DQ-Signed.apk", "browser_download_url": "https://example.com/v1.9.0.apk", "size": 65000000 }
+                ]
+              },
+              {
+                "tag_name": "v1.5.0-beta",
+                "draft": false,
+                "prerelease": false,
+                "name": "Beta Tag",
+                "body": "Should be ignored because tag has -beta suffix",
+                "assets": [
+                  { "name": "com.ComicReader.DQ-Signed.apk", "browser_download_url": "https://example.com/v1.5.0-beta.apk", "size": 64000000 }
+                ]
+              },
+              {
+                "tag_name": "test-build-99",
+                "draft": false,
+                "prerelease": false,
+                "name": "Test Tag",
+                "body": "Should be ignored because not ^vX.Y.Z$",
+                "assets": [
+                  { "name": "com.ComicReader.DQ-Signed.apk", "browser_download_url": "https://example.com/test.apk", "size": 64000000 }
+                ]
+              },
+              {
+                "tag_name": "v1.3.0",
+                "draft": false,
+                "prerelease": false,
+                "name": "No APK attached",
+                "body": "Should be ignored because assets contain no apk",
+                "assets": [
+                  { "name": "ComicReader-win-x64.zip", "browser_download_url": "https://example.com/win.zip", "size": 50000000 }
+                ]
+              },
+              {
+                "tag_name": "v1.2.0",
+                "draft": false,
+                "prerelease": false,
+                "name": "ComicReader v1.2.0",
+                "body": "Fix pinch zoom & update APK",
+                "assets": [
+                  { "name": "com.ComicReader.DQ-Signed.apk", "browser_download_url": "https://example.com/com.ComicReader.DQ-Signed.apk", "size": 64500000 }
+                ]
+              },
+              {
+                "tag_name": "v1.1.0",
+                "draft": false,
+                "prerelease": false,
+                "name": "Older Official",
+                "body": "Older release",
+                "assets": [
+                  { "name": "com.ComicReader.DQ-Signed.apk", "browser_download_url": "https://example.com/v1.1.0.apk", "size": 63000000 }
+                ]
+              }
+            ]
+            """;
+
+            AppReleaseInfo? latest = UpdateService.ParseLatestOfficialRelease(mockReleasesJson, forAndroid: true);
+
+            Assert.NotNull(latest);
+            Assert.Equal("v1.2.0", latest.VersionTag);
+            Assert.Equal(new Version(1, 2, 0), latest.Version);
+            Assert.Equal("https://example.com/com.ComicReader.DQ-Signed.apk", latest.ApkDownloadUrl);
+            Assert.Equal(64500000, latest.ApkSizeBytes);
+            Assert.Equal("Fix pinch zoom & update APK", latest.Changelog);
+
+            // Version comparison checks
+            Assert.True(latest.Version > UpdateService.ParseVersionString("1.0.0"));
+            Assert.False(latest.Version > UpdateService.ParseVersionString("1.2.0"));
+        }
+
+        [Fact]
+        public void Test12_UpdateService_ExtractAndroidChangelog_HandlesAllMixedFormatsAndScenarios()
+        {
+            // 1. Desktop first -> android: without markdown '#' -> shared section -> divider + footer
+            const string mixedNotes = """
+            Desktop:
+            - Fix phím tắt F11
+            - Tối ưu standalone exe
+
+            android:
+            - Fix zoom 2 ngón siêu mượt
+            - Đổi giao diện giống desktop nhưng tối ưu cảm ứng
+
+            Tính năng cho cả 2 phiên bản:
+            - Lọc tên chương tự động
+            ---
+            Cảm ơn các bạn đã ủng hộ!
+            """;
+
+            string extracted1 = UpdateService.ExtractAndroidChangelog(mixedNotes);
+            Assert.DoesNotContain("Fix phím tắt F11", extracted1);
+            Assert.DoesNotContain("standalone exe", extracted1);
+            Assert.Contains("android:", extracted1);
+            Assert.Contains("Fix zoom 2 ngón siêu mượt", extracted1);
+            Assert.Contains("Đổi giao diện giống desktop", extracted1); // scenario 15 protected!
+            Assert.Contains("Lọc tên chương tự động", extracted1);
+            Assert.Contains("Cảm ơn các bạn đã ủng hộ!", extracted1);
+
+            // 2. Inline mixed list (brackets, colons, trailing parens, natural Vietnamese, nested bullets, numbered)
+            const string inlineMixed = """
+            - [Desktop] Sửa chuột giữa
+            - Windows: Fix thanh tiêu đề
+            - Trên PC thêm cuộn trang nhanh
+            - Cải thiện lưu cache (EXE)
+            - [Android] Sửa zoom lệch tâm
+            - Trên điện thoại thêm nút Update
+            - Sửa lỗi đọc truyện chung
+            - Bản Desktop:
+              - Fix lỗi con 1
+              - Fix lỗi con 2
+            - Bản Android:
+              - Fix con Android 1
+            1. PC - Cải thiện hiệu năng
+            2. Mobile: Nâng cấp tải ngầm
+            """;
+
+            string extracted2 = UpdateService.ExtractAndroidChangelog(inlineMixed);
+            Assert.DoesNotContain("Sửa chuột giữa", extracted2);
+            Assert.DoesNotContain("Fix thanh tiêu đề", extracted2);
+            Assert.DoesNotContain("Trên PC thêm", extracted2);
+            Assert.DoesNotContain("(EXE)", extracted2);
+            Assert.DoesNotContain("Fix lỗi con 1", extracted2);
+            Assert.DoesNotContain("1. PC - Cải thiện", extracted2);
+
+            Assert.Contains("Sửa zoom lệch tâm", extracted2);
+            Assert.Contains("Trên điện thoại thêm nút Update", extracted2);
+            Assert.Contains("Sửa lỗi đọc truyện chung", extracted2);
+            Assert.Contains("Fix con Android 1", extracted2);
+            Assert.Contains("2. Mobile: Nâng cấp tải ngầm", extracted2);
+
+            // 3. Shared/Android-only release without Desktop keywords stays 100% untouched
+            const string androidOnly = """
+            - Tăng tốc độ đọc ZIP
+            - Sửa lỗi thư mục đa tầng
+            """;
+            Assert.Equal(androidOnly.Trim(), UpdateService.ExtractAndroidChangelog(androidOnly));
+        }
+
+        [Fact]
+        public void Test13_UpdateService_DesktopReleaseAndBidirectionalEnglishChangelog()
+        {
+            // 1. Flexible versions (v2.0, v10.1.3), rejects prerelease/beta, selects .exe for Desktop
+            const string releasesJson = """
+            [
+              {
+                "tag_name": "v10.2.0-beta",
+                "draft": false,
+                "prerelease": true,
+                "name": "Beta Build",
+                "body": "- Experimental",
+                "assets": [
+                  { "name": "ComicReader.exe", "browser_download_url": "https://example.com/beta.exe", "size": 50000000 }
+                ]
+              },
+              {
+                "tag_name": "v2.0",
+                "draft": false,
+                "prerelease": false,
+                "name": "Major 2.0",
+                "body": "Major update",
+                "assets": [
+                  { "name": "ComicReader-win-x64.zip", "browser_download_url": "https://example.com/win.zip", "size": 55000000 },
+                  { "name": "ComicReader-macos.zip", "browser_download_url": "https://example.com/mac.zip", "size": 55000000 },
+                  { "name": "com.ComicReader.DQ-Signed.apk", "browser_download_url": "https://example.com/v2.apk", "size": 65000000 }
+                ]
+              },
+              {
+                "tag_name": "v10.1.3",
+                "draft": false,
+                "prerelease": false,
+                "name": "Desktop & Android v10.1.3",
+                "body": "## Android\n- Fixed 1440px bitmap decode\n- On mobile, improved touch pinch\n## Desktop\n- Added F11 fullscreen shortcut\n- On Windows, fixed high-DPI scaling",
+                "assets": [
+                  { "name": "ComicReader-linux.zip", "browser_download_url": "https://example.com/linux.zip", "size": 50000000 },
+                  { "name": "ComicReader.exe", "browser_download_url": "https://example.com/ComicReader.exe", "size": 72000000 },
+                  { "name": "com.ComicReader.DQ-Signed.apk", "browser_download_url": "https://example.com/v10.1.3.apk", "size": 66000000 }
+                ]
+              }
+            ]
+            """;
+
+            AppReleaseInfo? desktopRelease = UpdateService.ParseLatestOfficialRelease(releasesJson, forAndroid: false);
+            Assert.NotNull(desktopRelease);
+            Assert.Equal("v10.1.3", desktopRelease.VersionTag);
+            Assert.Equal(new Version(10, 1, 3), desktopRelease.Version);
+            Assert.Equal("ComicReader.exe", desktopRelease.ApkFileName);
+            Assert.Equal("https://example.com/ComicReader.exe", desktopRelease.ApkDownloadUrl);
+            Assert.Contains("Added F11 fullscreen shortcut", desktopRelease.Changelog);
+            Assert.Contains("On Windows, fixed high-DPI scaling", desktopRelease.Changelog);
+            Assert.DoesNotContain("Fixed 1440px bitmap decode", desktopRelease.Changelog);
+            Assert.DoesNotContain("On mobile, improved touch pinch", desktopRelease.Changelog);
+
+            // Also verify Windows .zip fallback works for v2.0 when filtering only v2.0
+            const string zipOnlyRelease = """
+            [
+              {
+                "tag_name": "v2.0",
+                "draft": false,
+                "prerelease": false,
+                "name": "Zip Release",
+                "body": "Common fix",
+                "assets": [
+                  { "name": "ComicReader-macos.zip", "browser_download_url": "https://example.com/mac.zip", "size": 50000000 },
+                  { "name": "ComicReader-win-x64.zip", "browser_download_url": "https://example.com/win.zip", "size": 55000000 }
+                ]
+              }
+            ]
+            """;
+            AppReleaseInfo? zipFallback = UpdateService.ParseLatestOfficialRelease(zipOnlyRelease, forAndroid: false);
+            Assert.NotNull(zipFallback);
+            Assert.Equal(new Version(2, 0, 0), zipFallback.Version);
+            Assert.Equal("ComicReader-win-x64.zip", zipFallback.ApkFileName);
+
+            // 2. Bidirectional English changelog filtering across Desktop & Android
+            const string mixedEnglishNotes = """
+            ### Windows & Desktop
+            - On desktop, added dual-page spread mode
+            - For Windows, improved titlebar snap behavior
+            - Windows build now supports auto-update .exe
+            - Fixed window restore bounds (PC)
+            - Desktop:
+              - Added Ctrl+Tab navigation
+              - Fixed right-click menu flicker
+
+            ### Android
+            - On android, capped page decode to 1440px
+            - For mobile, reduced thermal throttling during rapid swipe
+            - APK build targets Android 15 cleanly
+            - Android:
+              - Improved 2-finger pinch zoom center
+              - Desktop-inspired sidebar cards tuned for touch
+
+            ## Cross-platform
+            - [Both] Faster CBZ/PDF indexing
+            - Fixed crash when opening corrupted ZIP archives
+            ---
+            ```txt
+            Android=false Desktop=true
+            ```
+            Thanks for using ComicReader!
+            """;
+
+            string desktopLog = UpdateService.ExtractDesktopChangelog(mixedEnglishNotes);
+            Assert.Contains("On desktop, added dual-page spread mode", desktopLog);
+            Assert.Contains("For Windows, improved titlebar snap behavior", desktopLog);
+            Assert.Contains("Windows build now supports auto-update .exe", desktopLog);
+            Assert.Contains("Fixed window restore bounds (PC)", desktopLog);
+            Assert.Contains("Added Ctrl+Tab navigation", desktopLog);
+            Assert.Contains("Faster CBZ/PDF indexing", desktopLog);
+            Assert.Contains("Fixed crash when opening corrupted ZIP archives", desktopLog);
+            Assert.Contains("Thanks for using ComicReader!", desktopLog);
+            Assert.DoesNotContain("capped page decode to 1440px", desktopLog);
+            Assert.DoesNotContain("reduced thermal throttling", desktopLog);
+            Assert.DoesNotContain("APK build targets Android 15", desktopLog);
+            Assert.DoesNotContain("Improved 2-finger pinch zoom center", desktopLog);
+            Assert.DoesNotContain("Desktop-inspired sidebar cards", desktopLog);
+
+            string androidLog = UpdateService.ExtractAndroidChangelog(mixedEnglishNotes);
+            Assert.Contains("On android, capped page decode to 1440px", androidLog);
+            Assert.Contains("For mobile, reduced thermal throttling", androidLog);
+            Assert.Contains("APK build targets Android 15 cleanly", androidLog);
+            Assert.Contains("Improved 2-finger pinch zoom center", androidLog);
+            Assert.Contains("Desktop-inspired sidebar cards tuned for touch", androidLog);
+            Assert.Contains("Faster CBZ/PDF indexing", androidLog);
+            Assert.Contains("Thanks for using ComicReader!", androidLog);
+            Assert.DoesNotContain("added dual-page spread mode", androidLog);
+            Assert.DoesNotContain("improved titlebar snap behavior", androidLog);
+            Assert.DoesNotContain("Added Ctrl+Tab navigation", androidLog);
+        }
+
         private static void CreateDummyImages(string folderPath, int count)
         {
             Directory.CreateDirectory(folderPath);
@@ -576,6 +897,8 @@ namespace ComicReader.Tests
                 _pickedFiles = pickedFiles;
                 _pickedFolder = pickedFolder;
             }
+
+            public event Action<string>? ImportProgressChanged { add { } remove { } }
 
             public Task<IReadOnlyList<string>> PickComicFilesAsync() => Task.FromResult(_pickedFiles);
             public Task<string?> PickFolderAsync() => Task.FromResult(_pickedFolder);

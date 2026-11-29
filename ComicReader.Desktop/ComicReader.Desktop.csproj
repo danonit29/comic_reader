@@ -9,6 +9,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <RootNamespace>ComicReader.Desktop</RootNamespace>
+    <Version>1.3.2</Version>
+    <InformationalVersion>1.3.2</InformationalVersion>
   </PropertyGroup>
 
   <ItemGroup>

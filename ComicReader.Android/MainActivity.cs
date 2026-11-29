@@ -1,9 +1,13 @@
 using System;
+using System.Threading.Tasks;
 using Android.App;
+using Android.Content;
 using Android.Content.PM;
 using Android.Graphics;
 using Android.OS;
+using Android.Provider;
 using Android.Views;
+using AndroidX.Core.App;
 using AndroidX.Core.View;
 using Avalonia;
 using Avalonia.Android;
@@ -20,9 +24,20 @@ namespace ComicReader.Android
         ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode)]
     public class MainActivity : AvaloniaMainActivity<App>
     {
+        private const int RequestStoragePermissionCode = 1001;
+        private const int RequestNotificationPermissionCode = 1002;
+        private const string PrefsName = "ComicReaderPrefs";
+        private const string KeyLastSeenVersion = "last_seen_app_version";
+
         private bool _isNativePinching;
         private bool _blockLeftoverFingerUntilUp;
         private double _pinchStartSpan;
+        private TaskCompletionSource<bool>? _storagePermissionTcs;
+        private bool _awaitingSettingsReturn;
+        private bool _hasPromptedStoragePermissionThisSession;
+        private TaskCompletionSource<bool>? _installPermissionTcs;
+        private bool _awaitingInstallSettingsReturn;
+        private TaskCompletionSource<bool>? _notificationPermissionTcs;
 
         protected override void OnCreate(Bundle? savedInstanceState)
         {
@@ -35,6 +50,50 @@ namespace ComicReader.Android
         {
             base.OnResume();
             ApplySafeSystemBars();
+
+            if (_awaitingSettingsReturn)
+            {
+                _awaitingSettingsReturn = false;
+                bool granted = AndroidStorageHelper.HasFullStorageAccess(this);
+                _storagePermissionTcs?.TrySetResult(granted);
+                _storagePermissionTcs = null;
+            }
+
+            if (_awaitingInstallSettingsReturn)
+            {
+                _awaitingInstallSettingsReturn = false;
+                bool canInstall = Build.VERSION.SdkInt < BuildVersionCodes.O ||
+                    (PackageManager?.CanRequestPackageInstalls() == true);
+                _installPermissionTcs?.TrySetResult(canInstall);
+                _installPermissionTcs = null;
+            }
+
+            // If APK finished downloading while user was in another app, trigger install when returning
+            string? pendingApk = ApkDownloadForegroundService.PendingDownloadedApkPath;
+            if (!ApkDownloadForegroundService.IsDownloading &&
+                !string.IsNullOrWhiteSpace(pendingApk) &&
+                System.IO.File.Exists(pendingApk))
+            {
+                ApkDownloadForegroundService.PendingDownloadedApkPath = null;
+                _ = InstallApkAsync(pendingApk);
+            }
+        }
+
+        public override void OnRequestPermissionsResult(int requestCode, string[] permissions, Permission[] grantResults)
+        {
+            base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
+            if (requestCode == RequestStoragePermissionCode)
+            {
+                bool granted = AndroidStorageHelper.HasFullStorageAccess(this);
+                _storagePermissionTcs?.TrySetResult(granted);
+                _storagePermissionTcs = null;
+            }
+            else if (requestCode == RequestNotificationPermissionCode)
+            {
+                bool granted = grantResults.Length > 0 && grantResults[0] == Permission.Granted;
+                _notificationPermissionTcs?.TrySetResult(granted);
+                _notificationPermissionTcs = null;
+            }
         }
 
         protected override void OnDestroy()
@@ -211,9 +270,263 @@ namespace ComicReader.Android
             }
         }
 
+        private Task<bool> EnsureStoragePermissionAsync()
+        {
+            if (AndroidStorageHelper.HasFullStorageAccess(this))
+            {
+                return Task.FromResult(true);
+            }
+
+            if (_hasPromptedStoragePermissionThisSession)
+            {
+                return Task.FromResult(false);
+            }
+
+            _hasPromptedStoragePermissionThisSession = true;
+            var tcs = new TaskCompletionSource<bool>();
+            _storagePermissionTcs = tcs;
+
+            RunOnUiThread(() =>
+            {
+                if (Build.VERSION.SdkInt >= BuildVersionCodes.R)
+                {
+                    new AlertDialog.Builder(this)
+                        .SetTitle("Cấp quyền truy cập tệp")!
+                        .SetMessage("Để đọc truyện lẻ, file ZIP/CBZ và thư mục đa tầng trực tiếp với tốc độ cao (không tốn bộ nhớ copy), vui lòng bật quyền 'Cho phép quản lý tất cả tệp' cho ComicReader.")!
+                        .SetPositiveButton("Mở Cài Đặt", (_, _) =>
+                        {
+                            try
+                            {
+                                _awaitingSettingsReturn = true;
+                                var intent = new Intent(Settings.ActionManageAppAllFilesAccessPermission);
+                                intent.SetData(global::Android.Net.Uri.Parse($"package:{PackageName}"));
+                                StartActivity(intent);
+                            }
+                            catch
+                            {
+                                try
+                                {
+                                    _awaitingSettingsReturn = true;
+                                    StartActivity(new Intent(Settings.ActionManageAllFilesAccessPermission));
+                                }
+                                catch
+                                {
+                                    _awaitingSettingsReturn = false;
+                                    tcs.TrySetResult(false);
+                                }
+                            }
+                        })!
+                        .SetNegativeButton("Để sau", (_, _) =>
+                        {
+                            tcs.TrySetResult(false);
+                        })!
+                        .SetCancelable(false)!
+                        .Show();
+                }
+                else if (Build.VERSION.SdkInt >= BuildVersionCodes.M)
+                {
+                    ActivityCompat.RequestPermissions(
+                        this,
+                        new[]
+                        {
+                            global::Android.Manifest.Permission.ReadExternalStorage,
+                            global::Android.Manifest.Permission.WriteExternalStorage
+                        },
+                        RequestStoragePermissionCode);
+                }
+                else
+                {
+                    tcs.TrySetResult(true);
+                }
+            });
+
+            return tcs.Task;
+        }
+
+        private async Task<bool> InstallApkAsync(string apkFilePath)
+        {
+            if (string.IsNullOrWhiteSpace(apkFilePath) || !System.IO.File.Exists(apkFilePath))
+            {
+                return false;
+            }
+
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.O && PackageManager?.CanRequestPackageInstalls() != true)
+            {
+                var tcs = new TaskCompletionSource<bool>();
+                _installPermissionTcs = tcs;
+
+                RunOnUiThread(() =>
+                {
+                    new AlertDialog.Builder(this)
+                        .SetTitle("Cấp quyền cài đặt cập nhật")!
+                        .SetMessage("Để ComicReader tự động mở trình cài đặt bản cập nhật mới, vui lòng bật quyền 'Cho phép từ nguồn này' trong màn hình tiếp theo.")!
+                        .SetPositiveButton("Mở Cài Đặt", (_, _) =>
+                        {
+                            try
+                            {
+                                _awaitingInstallSettingsReturn = true;
+                                var intent = new Intent(Settings.ActionManageUnknownAppSources);
+                                intent.SetData(global::Android.Net.Uri.Parse($"package:{PackageName}"));
+                                StartActivity(intent);
+                            }
+                            catch
+                            {
+                                _awaitingInstallSettingsReturn = false;
+                                tcs.TrySetResult(false);
+                            }
+                        })!
+                        .SetNegativeButton("Hủy", (_, _) =>
+                        {
+                            tcs.TrySetResult(false);
+                        })!
+                        .SetCancelable(false)!
+                        .Show();
+                });
+
+                bool granted = await tcs.Task;
+                if (!granted)
+                {
+                    return false;
+                }
+            }
+
+            try
+            {
+                var apkFile = new Java.IO.File(apkFilePath);
+                global::Android.Net.Uri? apkUri = global::AndroidX.Core.Content.FileProvider.GetUriForFile(
+                    this,
+                    $"{PackageName}.fileprovider",
+                    apkFile);
+
+                if (apkUri is null) return false;
+
+                var installIntent = new Intent(Intent.ActionView);
+                installIntent.SetDataAndType(apkUri, "application/vnd.android.package-archive");
+                installIntent.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.NewTask);
+                StartActivity(installIntent);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private async Task StartApkDownloadServiceAsync(string url, string fileName, string versionTag)
+        {
+            await RequestPostNotificationsPermissionIfNeededAsync();
+
+            var intent = new Intent(this, typeof(ApkDownloadForegroundService));
+            intent.SetAction(ApkDownloadForegroundService.ActionStartDownload);
+            intent.PutExtra(ApkDownloadForegroundService.ExtraUrl, url);
+            intent.PutExtra(ApkDownloadForegroundService.ExtraFileName, fileName);
+            intent.PutExtra(ApkDownloadForegroundService.ExtraVersionTag, versionTag);
+
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
+            {
+#pragma warning disable CA1416
+                StartForegroundService(intent);
+#pragma warning restore CA1416
+            }
+            else
+            {
+                StartService(intent);
+            }
+        }
+
+        private void CancelApkDownloadService()
+        {
+            var intent = new Intent(this, typeof(ApkDownloadForegroundService));
+            intent.SetAction(ApkDownloadForegroundService.ActionCancelDownload);
+            StartService(intent);
+        }
+
+        private Task<bool> RequestPostNotificationsPermissionIfNeededAsync()
+        {
+            if (Build.VERSION.SdkInt < BuildVersionCodes.Tiramisu)
+            {
+                return Task.FromResult(true);
+            }
+
+            if (AndroidX.Core.Content.ContextCompat.CheckSelfPermission(this, global::Android.Manifest.Permission.PostNotifications)
+                == Permission.Granted)
+            {
+                return Task.FromResult(true);
+            }
+
+            var tcs = new TaskCompletionSource<bool>();
+            _notificationPermissionTcs = tcs;
+
+            RunOnUiThread(() =>
+            {
+#pragma warning disable CA1416
+                ActivityCompat.RequestPermissions(
+                    this,
+                    new[] { global::Android.Manifest.Permission.PostNotifications },
+                    RequestNotificationPermissionCode);
+#pragma warning restore CA1416
+            });
+
+            return tcs.Task;
+        }
+
+        private void InitializeAppVersionMetadata()
+        {
+            App.AndroidCacheDirectory = CacheDir?.AbsolutePath;
+            try
+            {
+#pragma warning disable CA1422, CA1416
+                var pkgInfo = Build.VERSION.SdkInt >= BuildVersionCodes.Tiramisu
+                    ? PackageManager?.GetPackageInfo(PackageName!, PackageManager.PackageInfoFlags.Of(0L))
+                    : PackageManager?.GetPackageInfo(PackageName!, 0);
+#pragma warning restore CA1422, CA1416
+                if (!string.IsNullOrWhiteSpace(pkgInfo?.VersionName))
+                {
+                    App.CurrentAppVersion = pkgInfo.VersionName;
+                }
+            }
+            catch
+            {
+                // Keep fallback
+            }
+
+            try
+            {
+                ISharedPreferences? prefs = GetSharedPreferences(PrefsName, FileCreationMode.Private);
+                if (prefs is not null)
+                {
+                    string? lastSeen = prefs.GetString(KeyLastSeenVersion, null);
+                    Version currentVer = ComicReader.Services.UpdateService.ParseVersionString(App.CurrentAppVersion);
+                    if (!string.IsNullOrWhiteSpace(lastSeen))
+                    {
+                        Version lastVer = ComicReader.Services.UpdateService.ParseVersionString(lastSeen);
+                        if (currentVer > lastVer)
+                        {
+                            App.JustUpdatedToVersion = $"v{currentVer}";
+                        }
+                    }
+
+                    if (!string.Equals(lastSeen, App.CurrentAppVersion, StringComparison.Ordinal))
+                    {
+                        prefs.Edit()?.PutString(KeyLastSeenVersion, App.CurrentAppVersion)?.Apply();
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore prefs error
+            }
+        }
+
         protected override AppBuilder CustomizeAppBuilder(AppBuilder builder)
         {
+            InitializeAppVersionMetadata();
             App.NativePdfRendererFactory = static () => new AndroidNativePdfRenderer();
+            App.ResolveAndroidUriToLocalPath = uri => AndroidStorageHelper.ResolveContentUriToLocalPath(this, uri);
+            App.EnsureAndroidStoragePermissionAsync = EnsureStoragePermissionAsync;
+            App.InstallAndroidApkAsync = InstallApkAsync;
+            App.StartAndroidApkDownloadServiceAsync = StartApkDownloadServiceAsync;
+            App.CancelAndroidApkDownloadService = CancelApkDownloadService;
             return base.CustomizeAppBuilder(builder)
                 .WithInterFont();
         }

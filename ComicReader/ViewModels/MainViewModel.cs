@@ -9,6 +9,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using ComicReader.Helpers;
 using ComicReader.Models;
+using ComicReader.Services;
 using ComicReader.Services.Interfaces;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -24,9 +25,12 @@ namespace ComicReader.ViewModels
         private readonly IStorageService _storageService;
         private readonly IComicReaderFactory _readerFactory;
         private readonly IBookmarkService _bookmarkService;
+        private readonly UpdateService _updateService;
         private LibraryStore _libraryStore = new();
         private CancellationTokenSource? _notificationCts;
         private CancellationTokenSource? _thumbnailLoadCts;
+        private CancellationTokenSource? _updateDownloadCts;
+        private AppReleaseInfo? _pendingRelease;
         private bool _isSettingThumbnailChapterProgrammatically;
 
         [ObservableProperty]
@@ -51,6 +55,7 @@ namespace ComicReader.ViewModels
 
         [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(IsReaderOpen))]
+        [NotifyPropertyChangedFor(nameof(ShouldAnimateUpdateButton))]
         private ReaderViewModel? _activeReader;
 
         [ObservableProperty]
@@ -82,6 +87,61 @@ namespace ComicReader.ViewModels
         private bool _isLoadingThumbnailPages;
 
         public bool HasMultipleThumbnailChapters => ThumbnailChapters.Count > 1;
+
+        public bool IsAndroidPlatform { get; } = OperatingSystem.IsAndroid();
+
+        public string CurrentAppVersionDisplay => $"v{UpdateService.ParseVersionString(App.CurrentAppVersion)}";
+
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(ShouldAnimateUpdateButton))]
+        private bool _isUpdateModalOpen;
+
+        [ObservableProperty]
+        private bool _isCheckingUpdate;
+
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(ShouldAnimateUpdateButton))]
+        private bool _hasAvailableUpdate;
+
+        [ObservableProperty]
+        private bool _isUpToDate;
+
+        [ObservableProperty]
+        private string _updateLatestVersionText = string.Empty;
+
+        [ObservableProperty]
+        private string _updateChangelog = string.Empty;
+
+        [ObservableProperty]
+        private string _updateApkSizeText = string.Empty;
+
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(UpdateNavLabel))]
+        [NotifyPropertyChangedFor(nameof(ShouldAnimateUpdateButton))]
+        private bool _isDownloadingUpdate;
+
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(UpdateNavLabel))]
+        private double _updateDownloadProgress;
+
+        public string UpdateNavLabel => IsDownloadingUpdate && UpdateDownloadProgress > 0
+            ? $"{UpdateDownloadProgress:F0}%"
+            : "Update";
+
+        /// <summary>
+        /// True when a new update exists and the user is browsing library/folders (pauses when downloading, modal open, or reading).
+        /// </summary>
+        public bool ShouldAnimateUpdateButton =>
+            HasAvailableUpdate && !IsDownloadingUpdate && !IsUpdateModalOpen && !IsReaderOpen;
+
+        [ObservableProperty]
+        private string _updateDownloadStatusText = string.Empty;
+
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(HasUpdateError))]
+        private string _updateErrorMessage = string.Empty;
+
+        public bool HasUpdateError => !string.IsNullOrWhiteSpace(UpdateErrorMessage);
 
         /// <summary>
         /// Sub-ViewModel managing the Folders navigation section.
@@ -132,14 +192,22 @@ namespace ComicReader.ViewModels
             IStorageService storageService,
             IComicReaderFactory readerFactory,
             IBookmarkService bookmarkService,
-            FolderViewModel folderViewModel)
+            FolderViewModel folderViewModel,
+            UpdateService? updateService = null)
         {
             _fileService = fileService;
             _storageService = storageService;
             _readerFactory = readerFactory;
             _bookmarkService = bookmarkService;
+            _updateService = updateService ?? new UpdateService();
             FolderVm = folderViewModel;
+            _fileService.ImportProgressChanged += msg => Dispatcher.UIThread.Post(() => StatusMessage = msg);
             FolderVm.StatusChanged += msg => Dispatcher.UIThread.Post(() => StatusMessage = msg);
+
+            App.AndroidUpdateProgressChanged += OnAndroidUpdateProgressChanged;
+            App.AndroidUpdateDownloadCompleted += OnAndroidUpdateDownloadCompleted;
+            App.AndroidUpdateDownloadFailed += OnAndroidUpdateDownloadFailed;
+            App.AndroidUpdateDownloadCancelled += OnAndroidUpdateDownloadCancelled;
             FolderVm.NotificationRequested += async (msg, isError) => await ShowNotificationAsync(msg, isError);
             FolderVm.FolderImported += folder =>
             {
@@ -174,6 +242,14 @@ namespace ComicReader.ViewModels
             {
                 IsBusy = false;
             }
+
+            if (!string.IsNullOrWhiteSpace(App.JustUpdatedToVersion))
+            {
+                string ver = App.JustUpdatedToVersion;
+                App.JustUpdatedToVersion = null;
+                _ = ShowNotificationAsync($"Đã cập nhật thành công lên {ver}!");
+            }
+            _ = CheckForUpdateSilentAsync();
         }
 
         /// <summary>
@@ -182,9 +258,6 @@ namespace ComicReader.ViewModels
         [RelayCommand]
         private async Task ImportComicAsync()
         {
-            IReadOnlyList<string> files = await _fileService.PickComicFilesAsync();
-            if (files.Count == 0) return;
-
             IsBusy = true;
             int importedCount = 0;
             int failedCount = 0;
@@ -192,6 +265,9 @@ namespace ComicReader.ViewModels
 
             try
             {
+                IReadOnlyList<string> files = await _fileService.PickComicFilesAsync();
+                if (files.Count == 0) return;
+
                 foreach (string filePath in files)
                 {
                     try
@@ -619,6 +695,246 @@ namespace ComicReader.ViewModels
             }
 
             FilteredComics = new ObservableCollection<ComicBook>(query);
+        }
+
+        // ── Cross-Platform In-App Updater ────────────────────────────────────────
+
+        private async Task CheckForUpdateSilentAsync()
+        {
+            try
+            {
+                Version current = UpdateService.ParseVersionString(App.CurrentAppVersion);
+                UpdateCheckResult result = await _updateService.CheckForUpdateAsync(current);
+                if (result.IsSuccess && result.HasUpdate && result.LatestRelease is not null)
+                {
+                    AppReleaseInfo release = result.LatestRelease;
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        ApplyUpdateRelease(release);
+                        if (!IsAndroidPlatform)
+                        {
+                            _ = ShowNotificationAsync($"Đã có bản cập nhật mới {release.VersionTag}! Nhấn Update để xem.");
+                        }
+                    });
+                }
+            }
+            catch
+            {
+                // Silent check never surfaces startup network errors.
+            }
+        }
+
+        [RelayCommand]
+        private async Task OpenUpdateModalAsync()
+        {
+            IsUpdateModalOpen = true;
+            if (!IsDownloadingUpdate && !IsCheckingUpdate)
+            {
+                await CheckForUpdateAsync();
+            }
+        }
+
+        [RelayCommand]
+        private void CloseUpdateModal()
+        {
+            bool wasOpen = IsUpdateModalOpen;
+            IsUpdateModalOpen = false;
+            if (wasOpen && IsDownloadingUpdate && !IsAndroidPlatform)
+            {
+                _ = ShowNotificationAsync("Đang tải bản cập nhật ở chế độ nền...");
+            }
+        }
+
+        [RelayCommand]
+        private async Task CheckForUpdateAsync()
+        {
+            if (IsCheckingUpdate || IsDownloadingUpdate) return;
+
+            IsCheckingUpdate = true;
+            IsUpToDate = false;
+            UpdateErrorMessage = string.Empty;
+
+            try
+            {
+                Version current = UpdateService.ParseVersionString(App.CurrentAppVersion);
+                UpdateCheckResult result = await _updateService.CheckForUpdateAsync(current);
+
+                if (!result.IsSuccess)
+                {
+                    HasAvailableUpdate = false;
+                    UpdateErrorMessage = result.ErrorMessage ?? "Không thể kiểm tra cập nhật.";
+                    return;
+                }
+
+                if (result.HasUpdate && result.LatestRelease is not null)
+                {
+                    ApplyUpdateRelease(result.LatestRelease);
+                }
+                else
+                {
+                    _pendingRelease = null;
+                    HasAvailableUpdate = false;
+                    IsUpToDate = true;
+                }
+            }
+            finally
+            {
+                IsCheckingUpdate = false;
+            }
+        }
+
+        private void ApplyUpdateRelease(AppReleaseInfo release)
+        {
+            _pendingRelease = release;
+            HasAvailableUpdate = true;
+            IsUpToDate = false;
+            UpdateLatestVersionText = release.VersionTag;
+            UpdateChangelog = release.Changelog;
+            UpdateApkSizeText = release.ApkSizeBytes > 0
+                ? $"{release.ApkSizeBytes / (1024.0 * 1024.0):F1} MB"
+                : string.Empty;
+        }
+
+        [RelayCommand]
+        private async Task DownloadAndInstallUpdateAsync()
+        {
+            if (IsDownloadingUpdate || _pendingRelease is null) return;
+
+            IsDownloadingUpdate = true;
+            UpdateDownloadProgress = 0;
+            UpdateDownloadStatusText = IsAndroidPlatform
+                ? "Đang chuẩn bị tải ngầm..."
+                : "Đang chuẩn bị tải bản cập nhật...";
+            UpdateErrorMessage = string.Empty;
+
+            if (App.StartAndroidApkDownloadServiceAsync is not null)
+            {
+                try
+                {
+                    await App.StartAndroidApkDownloadServiceAsync(
+                        _pendingRelease.ApkDownloadUrl,
+                        _pendingRelease.ApkFileName,
+                        _pendingRelease.VersionTag);
+                }
+                catch (Exception ex)
+                {
+                    IsDownloadingUpdate = false;
+                    UpdateErrorMessage = $"Không thể khởi chạy tải ngầm: {ex.Message}";
+                }
+                return;
+            }
+
+            // Fallback / Desktop in-process download
+            _updateDownloadCts?.Cancel();
+            _updateDownloadCts = new CancellationTokenSource();
+            CancellationToken ct = _updateDownloadCts.Token;
+
+            try
+            {
+                var progress = new Progress<(long BytesDownloaded, long TotalBytes)>(p =>
+                    OnAndroidUpdateProgressChanged(p.BytesDownloaded, p.TotalBytes));
+
+                string updatePath = await _updateService.DownloadUpdateAsync(
+                    _pendingRelease.ApkDownloadUrl,
+                    _pendingRelease.ApkFileName,
+                    progress,
+                    ct);
+
+                OnAndroidUpdateDownloadCompleted(updatePath);
+            }
+            catch (OperationCanceledException)
+            {
+                OnAndroidUpdateDownloadCancelled();
+            }
+            catch (Exception ex)
+            {
+                OnAndroidUpdateDownloadFailed($"Tải bản cập nhật thất bại: {ex.Message}");
+            }
+        }
+
+        private void OnAndroidUpdateProgressChanged(long bytesDownloaded, long totalBytes)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                double downloadedMb = bytesDownloaded / (1024.0 * 1024.0);
+                if (totalBytes > 0)
+                {
+                    double pct = Math.Clamp((double)bytesDownloaded * 100.0 / totalBytes, 0, 100);
+                    double totalMb = totalBytes / (1024.0 * 1024.0);
+                    UpdateDownloadProgress = pct;
+                    UpdateDownloadStatusText = $"Đang tải... {pct:F0}% ({downloadedMb:F1} / {totalMb:F1} MB)";
+                }
+                else
+                {
+                    UpdateDownloadStatusText = $"Đang tải... {downloadedMb:F1} MB";
+                }
+            });
+        }
+
+        private void OnAndroidUpdateDownloadCompleted(string downloadedPath)
+        {
+            Dispatcher.UIThread.Post(async () =>
+            {
+                UpdateDownloadProgress = 100;
+                IsDownloadingUpdate = false;
+
+                if (App.InstallDesktopUpdateAsync is not null)
+                {
+                    string verTag = _pendingRelease?.VersionTag ?? string.Empty;
+                    string statusMsg = $"Tải xong! Đang tiến hành cập nhật {verTag} và khởi động lại...";
+                    UpdateDownloadStatusText = statusMsg;
+                    _ = ShowNotificationAsync(statusMsg);
+
+                    await Task.Delay(1200);
+                    bool launched = await App.InstallDesktopUpdateAsync(downloadedPath);
+                    if (!launched)
+                    {
+                        UpdateErrorMessage = "Không thể khởi chạy trình tự động cập nhật trên Windows.";
+                        _ = ShowNotificationAsync("Cập nhật thất bại, vui lòng thử lại.", isError: true);
+                    }
+                    return;
+                }
+
+                UpdateDownloadStatusText = "Tải xong! Đang chuyển sang cài đặt...";
+                if (App.InstallAndroidApkAsync is not null)
+                {
+                    bool launched = await App.InstallAndroidApkAsync(downloadedPath);
+                    if (!launched)
+                    {
+                        UpdateErrorMessage = "Chưa có quyền cài đặt ứng dụng hoặc không thể mở bộ cài APK.";
+                    }
+                }
+            });
+        }
+
+        private void OnAndroidUpdateDownloadFailed(string error)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                IsDownloadingUpdate = false;
+                UpdateDownloadProgress = 0;
+                UpdateErrorMessage = error;
+            });
+        }
+
+        private void OnAndroidUpdateDownloadCancelled()
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                IsDownloadingUpdate = false;
+                UpdateDownloadProgress = 0;
+                UpdateDownloadStatusText = "Đã hủy tải xuống.";
+            });
+        }
+
+        [RelayCommand]
+        private void CancelUpdateDownload()
+        {
+            if (App.CancelAndroidApkDownloadService is not null)
+            {
+                App.CancelAndroidApkDownloadService();
+            }
+            _updateDownloadCts?.Cancel();
         }
     }
 }

@@ -411,7 +411,7 @@
                     Width="110"
                     Height="3"
                     Foreground="{StaticResource AccentRedBrush}"
-                    IsIndeterminate="True" />
+                    IsIndeterminate="{CompiledBinding IsLoadingPage}" />
                 <TextBlock
                     HorizontalAlignment="Center"
                     FontSize="12"

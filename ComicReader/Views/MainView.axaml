@@ -15,6 +15,7 @@
 
     <UserControl.Resources>
         <converters:PathToImageConverter x:Key="PathToImageConverter" />
+        <StreamGeometry x:Key="IconUpdate">M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z</StreamGeometry>
 
         <!-- Shared Manga/Comic Card DataTemplate with Hover Scale, BoxShadow, #C42B1C Border & ProgressBar -->
         <DataTemplate x:Key="ComicCardTemplate" x:DataType="models:ComicBook">
@@ -23,6 +24,7 @@
                 HorizontalAlignment="Stretch"
                 VerticalAlignment="Stretch"
                 Classes="comic-card"
+                Classes.mobile-flat="{CompiledBinding IsAndroidPlatform, RelativeSource={RelativeSource AncestorType=views:MainView}}"
                 Tapped="OnComicCardTapped">
 
                 <Border.ContextMenu>
@@ -121,6 +123,7 @@
                 HorizontalAlignment="Stretch"
                 VerticalAlignment="Stretch"
                 Classes="comic-card"
+                Classes.mobile-flat="{CompiledBinding IsAndroidPlatform, RelativeSource={RelativeSource AncestorType=views:MainView}}"
                 Tapped="OnFolderCardTapped">
 
                 <Border.ContextMenu>
@@ -171,6 +174,68 @@
         </DataTemplate>
     </UserControl.Resources>
 
+    <UserControl.Styles>
+        <Style Selector="Grid.update-icon-box.has-update">
+            <Style.Animations>
+                <!-- Play 3 crisp attention-grabbing wiggles (0.7s x 3 = 2.1s) then rest at 0% GPU -->
+                <Animation Duration="0:0:0.7" IterationCount="3" Easing="CubicEaseInOut">
+                    <KeyFrame Cue="0%">
+                        <Setter Property="RotateTransform.Angle" Value="0" />
+                        <Setter Property="TranslateTransform.Y" Value="0" />
+                        <Setter Property="ScaleTransform.ScaleX" Value="1.0" />
+                        <Setter Property="ScaleTransform.ScaleY" Value="1.0" />
+                    </KeyFrame>
+                    <KeyFrame Cue="20%">
+                        <Setter Property="RotateTransform.Angle" Value="-14" />
+                        <Setter Property="TranslateTransform.Y" Value="-2" />
+                        <Setter Property="ScaleTransform.ScaleX" Value="1.12" />
+                        <Setter Property="ScaleTransform.ScaleY" Value="1.12" />
+                    </KeyFrame>
+                    <KeyFrame Cue="45%">
+                        <Setter Property="RotateTransform.Angle" Value="14" />
+                        <Setter Property="TranslateTransform.Y" Value="-3" />
+                        <Setter Property="ScaleTransform.ScaleX" Value="1.12" />
+                        <Setter Property="ScaleTransform.ScaleY" Value="1.12" />
+                    </KeyFrame>
+                    <KeyFrame Cue="70%">
+                        <Setter Property="RotateTransform.Angle" Value="-10" />
+                        <Setter Property="TranslateTransform.Y" Value="-2" />
+                        <Setter Property="ScaleTransform.ScaleX" Value="1.08" />
+                        <Setter Property="ScaleTransform.ScaleY" Value="1.08" />
+                    </KeyFrame>
+                    <KeyFrame Cue="88%">
+                        <Setter Property="RotateTransform.Angle" Value="8" />
+                        <Setter Property="TranslateTransform.Y" Value="-1" />
+                        <Setter Property="ScaleTransform.ScaleX" Value="1.04" />
+                        <Setter Property="ScaleTransform.ScaleY" Value="1.04" />
+                    </KeyFrame>
+                    <KeyFrame Cue="100%">
+                        <Setter Property="RotateTransform.Angle" Value="0" />
+                        <Setter Property="TranslateTransform.Y" Value="0" />
+                        <Setter Property="ScaleTransform.ScaleX" Value="1.0" />
+                        <Setter Property="ScaleTransform.ScaleY" Value="1.0" />
+                    </KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+
+        <Style Selector="Ellipse.update-badge-dot.has-update">
+            <Style.Animations>
+                <Animation Duration="0:0:0.9" IterationCount="3" Easing="SineEaseInOut">
+                    <KeyFrame Cue="0%">
+                        <Setter Property="Opacity" Value="1.0" />
+                    </KeyFrame>
+                    <KeyFrame Cue="50%">
+                        <Setter Property="Opacity" Value="0.35" />
+                    </KeyFrame>
+                    <KeyFrame Cue="100%">
+                        <Setter Property="Opacity" Value="1.0" />
+                    </KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+    </UserControl.Styles>
+
     <Grid>
         <!-- Main Workspace (Desktop: Left Sidebar + Content; Mobile: Content + Bottom Nav Bar) -->
         <Grid
@@ -186,58 +251,109 @@
                     BorderBrush="{StaticResource SubtleBorderBrush}"
                     BorderThickness="0,0,1,0"
                     IsVisible="{CompiledBinding !IsCompactLayout, RelativeSource={RelativeSource AncestorType=views:MainView}}">
-                    <StackPanel>
-                        <TextBlock
-                            Margin="10,0,0,16"
-                            FontSize="11"
-                            FontWeight="SemiBold"
-                            Foreground="{StaticResource MutedTextBrush}"
-                            Text="NAVIGATION" />
+                    <Grid RowDefinitions="*,Auto">
+                        <StackPanel Grid.Row="0">
+                            <TextBlock
+                                Margin="10,0,0,16"
+                                FontSize="11"
+                                FontWeight="SemiBold"
+                                Foreground="{StaticResource MutedTextBrush}"
+                                Text="NAVIGATION" />
 
-                        <Button
-                            Classes="nav-btn"
-                            Classes.active="{CompiledBinding IsLibraryNavActive}"
-                            Command="{CompiledBinding NavigateCommand}"
-                            CommandParameter="{x:Static helpers:AppConstants.SectionLibrary}">
-                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                <PathIcon Width="16" Height="16" Data="{StaticResource IconLibrary}" />
-                                <TextBlock VerticalAlignment="Center" Text="Library" />
-                            </StackPanel>
-                        </Button>
+                            <Button
+                                Classes="nav-btn"
+                                Classes.active="{CompiledBinding IsLibraryNavActive}"
+                                Command="{CompiledBinding NavigateCommand}"
+                                CommandParameter="{x:Static helpers:AppConstants.SectionLibrary}">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <PathIcon Width="16" Height="16" Data="{StaticResource IconLibrary}" />
+                                    <TextBlock VerticalAlignment="Center" Text="Library" />
+                                </StackPanel>
+                            </Button>
 
-                        <Button
-                            Classes="nav-btn"
-                            Classes.active="{CompiledBinding IsFoldersSection}"
-                            Command="{CompiledBinding NavigateCommand}"
-                            CommandParameter="{x:Static helpers:AppConstants.SectionFolders}">
-                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                <PathIcon Width="16" Height="16" Data="{StaticResource IconFolder}" />
-                                <TextBlock VerticalAlignment="Center" Text="Folders" />
-                            </StackPanel>
-                        </Button>
+                            <Button
+                                Classes="nav-btn"
+                                Classes.active="{CompiledBinding IsFoldersSection}"
+                                Command="{CompiledBinding NavigateCommand}"
+                                CommandParameter="{x:Static helpers:AppConstants.SectionFolders}">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <PathIcon Width="16" Height="16" Data="{StaticResource IconFolder}" />
+                                    <TextBlock VerticalAlignment="Center" Text="Folders" />
+                                </StackPanel>
+                            </Button>
 
-                        <Button
-                            Classes="nav-btn"
-                            Classes.active="{CompiledBinding IsSearchNavActive}"
-                            Command="{CompiledBinding NavigateCommand}"
-                            CommandParameter="{x:Static helpers:AppConstants.SectionSearch}">
-                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                <PathIcon Width="16" Height="16" Data="{StaticResource IconSearch}" />
-                                <TextBlock VerticalAlignment="Center" Text="Search" />
-                            </StackPanel>
-                        </Button>
+                            <Button
+                                Classes="nav-btn"
+                                Classes.active="{CompiledBinding IsSearchNavActive}"
+                                Command="{CompiledBinding NavigateCommand}"
+                                CommandParameter="{x:Static helpers:AppConstants.SectionSearch}">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <PathIcon Width="16" Height="16" Data="{StaticResource IconSearch}" />
+                                    <TextBlock VerticalAlignment="Center" Text="Search" />
+                                </StackPanel>
+                            </Button>
 
-                        <Button
-                            Classes="nav-btn"
-                            Classes.active="{CompiledBinding IsSettingsNavActive}"
-                            Command="{CompiledBinding NavigateCommand}"
-                            CommandParameter="{x:Static helpers:AppConstants.SectionSettings}">
-                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                <PathIcon Width="16" Height="16" Data="{StaticResource IconSettings}" />
-                                <TextBlock VerticalAlignment="Center" Text="Settings" />
-                            </StackPanel>
-                        </Button>
-                    </StackPanel>
+                            <Button
+                                Classes="nav-btn"
+                                Classes.active="{CompiledBinding IsSettingsNavActive}"
+                                Command="{CompiledBinding NavigateCommand}"
+                                CommandParameter="{x:Static helpers:AppConstants.SectionSettings}">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <PathIcon Width="16" Height="16" Data="{StaticResource IconSettings}" />
+                                    <TextBlock VerticalAlignment="Center" Text="Settings" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+
+                        <!-- Bottom Desktop Update Button + Version Indicator -->
+                        <StackPanel Grid.Row="1" Margin="0,12,0,0" Spacing="4">
+                            <Border Height="1" Margin="4,0,4,6" Background="{StaticResource SubtleBorderBrush}" />
+                            <Button
+                                Classes="nav-btn"
+                                Classes.active="{CompiledBinding IsUpdateModalOpen}"
+                                Command="{CompiledBinding OpenUpdateModalCommand}">
+                                <Grid ColumnDefinitions="Auto,*,Auto">
+                                    <Grid
+                                        x:Name="DesktopUpdateIconBox"
+                                        Grid.Column="0"
+                                        Width="22"
+                                        Height="22"
+                                        Margin="0,0,10,0"
+                                        Classes="update-icon-box"
+                                        Classes.has-update="{CompiledBinding ShouldAnimateUpdateButton}"
+                                        RenderTransformOrigin="0.5,0.5">
+                                        <PathIcon
+                                            Width="16"
+                                            Height="16"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            Data="{StaticResource IconUpdate}" />
+                                        <Ellipse
+                                            x:Name="DesktopUpdateBadgeDot"
+                                            Width="8"
+                                            Height="8"
+                                            Margin="0,-1,-1,0"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Top"
+                                            Classes="update-badge-dot"
+                                            Classes.has-update="{CompiledBinding ShouldAnimateUpdateButton}"
+                                            Fill="#E50914"
+                                            IsVisible="{CompiledBinding HasAvailableUpdate}" />
+                                    </Grid>
+                                    <TextBlock
+                                        Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        Text="{CompiledBinding UpdateNavLabel}" />
+                                    <TextBlock
+                                        Grid.Column="2"
+                                        VerticalAlignment="Center"
+                                        FontSize="11"
+                                        Foreground="{StaticResource MutedTextBrush}"
+                                        Text="{CompiledBinding CurrentAppVersionDisplay}" />
+                                </Grid>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
                 </Border>
 
                 <!-- Right Workspace -->
@@ -488,11 +604,44 @@
                         Classes="nav-btn"
                         Classes.active="{CompiledBinding IsSearchNavActive}"
                         Command="{CompiledBinding NavigateCommand}"
-                        CommandParameter="{x:Static helpers:AppConstants.SectionSearch}">
+                        CommandParameter="{x:Static helpers:AppConstants.SectionSearch}"
+                        IsVisible="{CompiledBinding !IsAndroidPlatform}">
                         <StackPanel HorizontalAlignment="Center" Spacing="3">
                             <PathIcon Width="18" Height="18" HorizontalAlignment="Center" Data="{StaticResource IconSearch}" />
                             <TextBlock HorizontalAlignment="Center" FontSize="11" Text="Search" />
                         </StackPanel>
+                    </Button>
+
+                    <Button
+                        Grid.Column="2"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Center"
+                        Classes="nav-btn"
+                        Classes.active="{CompiledBinding IsUpdateModalOpen}"
+                        Command="{CompiledBinding OpenUpdateModalCommand}"
+                        IsVisible="{CompiledBinding IsAndroidPlatform}">
+                        <Grid
+                            x:Name="UpdateIconBox"
+                            HorizontalAlignment="Center"
+                            Classes="update-icon-box"
+                            Classes.has-update="{CompiledBinding ShouldAnimateUpdateButton}"
+                            RenderTransformOrigin="0.5,0.5">
+                            <StackPanel HorizontalAlignment="Center" Spacing="3">
+                                <PathIcon Width="18" Height="18" HorizontalAlignment="Center" Data="{StaticResource IconUpdate}" />
+                                <TextBlock HorizontalAlignment="Center" FontSize="11" Text="{CompiledBinding UpdateNavLabel}" />
+                            </StackPanel>
+                            <Ellipse
+                                x:Name="UpdateBadgeDot"
+                                Width="8"
+                                Height="8"
+                                Margin="0,-2,4,0"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Top"
+                                Classes="update-badge-dot"
+                                Classes.has-update="{CompiledBinding ShouldAnimateUpdateButton}"
+                                Fill="#E50914"
+                                IsVisible="{CompiledBinding HasAvailableUpdate}" />
+                        </Grid>
                     </Button>
 
                     <Button
@@ -637,7 +786,7 @@
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"
                             Foreground="{StaticResource AccentRedBrush}"
-                            IsIndeterminate="True"
+                            IsIndeterminate="{CompiledBinding IsLoadingThumbnailPages}"
                             IsVisible="{CompiledBinding IsLoadingThumbnailPages}" />
 
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -735,6 +884,211 @@
                             Click="OnRenameConfirmClick"
                             Content="Lưu" />
                     </StackPanel>
+                </StackPanel>
+            </Border>
+        </Border>
+
+        <!-- Android In-App Update Modal Overlay -->
+        <Border
+            ZIndex="75"
+            Padding="16"
+            Background="#CC000000"
+            IsVisible="{CompiledBinding IsUpdateModalOpen}">
+            <Border
+                MaxWidth="440"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Center"
+                Padding="20"
+                Background="#1A1A1A"
+                BorderBrush="{StaticResource SubtleBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="12">
+                <StackPanel Spacing="14">
+                    <!-- Header -->
+                    <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Grid.Column="0" Spacing="2">
+                            <TextBlock
+                                FontSize="18"
+                                FontWeight="Bold"
+                                Foreground="White"
+                                Text="Cập nhật ứng dụng" />
+                            <TextBlock
+                                FontSize="12"
+                                Foreground="{StaticResource MutedTextBrush}">
+                                <Run Text="Phiên bản hiện tại: " />
+                                <Run FontWeight="SemiBold" Foreground="#E5E5E5" Text="{CompiledBinding CurrentAppVersionDisplay}" />
+                            </TextBlock>
+                        </StackPanel>
+                        <Button
+                            Grid.Column="1"
+                            Padding="10,6"
+                            Classes="secondary-btn"
+                            Command="{CompiledBinding CloseUpdateModalCommand}"
+                            Content="Thu nhỏ" />
+                    </Grid>
+
+                    <!-- Checking Status -->
+                    <Border
+                        Padding="14"
+                        Background="#242424"
+                        CornerRadius="8"
+                        IsVisible="{CompiledBinding IsCheckingUpdate}">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <ProgressBar
+                                Width="80"
+                                Height="4"
+                                VerticalAlignment="Center"
+                                Foreground="{StaticResource AccentRedBrush}"
+                                IsIndeterminate="{CompiledBinding IsCheckingUpdate}" />
+                            <TextBlock
+                                VerticalAlignment="Center"
+                                FontSize="13"
+                                Foreground="#E5E5E5"
+                                Text="Đang kiểm tra bản mới trên GitHub..." />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Up-To-Date Status -->
+                    <Border
+                        Padding="14"
+                        Background="#1E2B22"
+                        BorderBrush="#2E5C3E"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        IsVisible="{CompiledBinding IsUpToDate}">
+                        <StackPanel Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <PathIcon Width="18" Height="18" Data="{StaticResource IconCheckCircle}" Foreground="#4ADE80" />
+                                <TextBlock
+                                    VerticalAlignment="Center"
+                                    FontSize="14"
+                                    FontWeight="SemiBold"
+                                    Foreground="White"
+                                    Text="Bạn đang dùng phiên bản mới nhất" />
+                            </StackPanel>
+                            <Button
+                                HorizontalAlignment="Left"
+                                Classes="secondary-btn"
+                                Command="{CompiledBinding CheckForUpdateCommand}"
+                                Content="Kiểm tra lại" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Update Available Panel -->
+                    <StackPanel Spacing="12" IsVisible="{CompiledBinding HasAvailableUpdate}">
+                        <Border
+                            Padding="12"
+                            Background="#2A1A1A"
+                            BorderBrush="{StaticResource AccentRedBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel Grid.Column="0" Spacing="2">
+                                    <TextBlock
+                                        FontSize="15"
+                                        FontWeight="Bold"
+                                        Foreground="White">
+                                        <Run Text="Có phiên bản mới: " />
+                                        <Run Foreground="#FF6B6B" Text="{CompiledBinding UpdateLatestVersionText}" />
+                                    </TextBlock>
+                                    <TextBlock
+                                        FontSize="12"
+                                        Foreground="{StaticResource MutedTextBrush}"
+                                        IsVisible="{CompiledBinding UpdateApkSizeText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                        <Run Text="Dung lượng: " />
+                                        <Run Text="{CompiledBinding UpdateApkSizeText}" />
+                                    </TextBlock>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Changelog -->
+                        <StackPanel Spacing="6">
+                            <TextBlock
+                                FontSize="12"
+                                FontWeight="SemiBold"
+                                Foreground="{StaticResource MutedTextBrush}"
+                                Text="Nội dung thay đổi:" />
+                            <Border
+                                MaxHeight="160"
+                                Padding="12"
+                                Background="#222222"
+                                CornerRadius="8">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <TextBlock
+                                        FontSize="12.5"
+                                        Foreground="#E5E5E5"
+                                        Text="{CompiledBinding UpdateChangelog}"
+                                        TextWrapping="Wrap" />
+                                </ScrollViewer>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Download Progress -->
+                        <StackPanel Spacing="6" IsVisible="{CompiledBinding IsDownloadingUpdate}">
+                            <ProgressBar
+                                Height="6"
+                                Foreground="{StaticResource AccentRedBrush}"
+                                Maximum="100"
+                                Minimum="0"
+                                Value="{CompiledBinding UpdateDownloadProgress}" />
+                            <TextBlock
+                                FontSize="12"
+                                Foreground="#E5E5E5"
+                                Text="{CompiledBinding UpdateDownloadStatusText}" />
+                        </StackPanel>
+
+                        <!-- Action Buttons -->
+                        <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="10">
+                            <Button
+                                Padding="16,9"
+                                Classes="secondary-btn"
+                                Command="{CompiledBinding CancelUpdateDownloadCommand}"
+                                IsVisible="{CompiledBinding IsDownloadingUpdate}"
+                                Content="Hủy tải" />
+                            <Button
+                                Padding="16,9"
+                                Classes="secondary-btn"
+                                Command="{CompiledBinding CloseUpdateModalCommand}"
+                                IsVisible="{CompiledBinding IsDownloadingUpdate}"
+                                Content="Thu nhỏ" />
+                            <Button
+                                Padding="16,9"
+                                Classes="secondary-btn"
+                                Command="{CompiledBinding CloseUpdateModalCommand}"
+                                IsVisible="{CompiledBinding !IsDownloadingUpdate}"
+                                Content="Để sau" />
+                            <Button
+                                Padding="18,9"
+                                Classes="accent-red"
+                                Command="{CompiledBinding DownloadAndInstallUpdateCommand}"
+                                IsEnabled="{CompiledBinding !IsDownloadingUpdate}"
+                                Content="Cập nhật ngay" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- Error Message -->
+                    <Border
+                        Padding="12"
+                        Background="#2E1C1C"
+                        BorderBrush="#EF4444"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        IsVisible="{CompiledBinding HasUpdateError}">
+                        <StackPanel Spacing="8">
+                            <TextBlock
+                                FontSize="12.5"
+                                Foreground="#FCA5A5"
+                                Text="{CompiledBinding UpdateErrorMessage}"
+                                TextWrapping="Wrap" />
+                            <Button
+                                HorizontalAlignment="Left"
+                                Classes="secondary-btn"
+                                Command="{CompiledBinding CheckForUpdateCommand}"
+                                IsEnabled="{CompiledBinding !IsDownloadingUpdate}"
+                                Content="Thử lại" />
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </Border>
         </Border>

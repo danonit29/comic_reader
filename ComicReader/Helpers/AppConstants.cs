@@ -22,7 +22,9 @@ namespace ComicReader.Helpers
         public const int CoverRenderDpi = 96;
         public const int CoverDecodeWidth = 240;
         public const int PreviewDecodeWidth = 240;
-        public const int MaxReaderDecodeWidth = 0; // 0 = keep 100% original resolution for Full Quality tier
+        public const int MaxReaderDecodeWidth = 0; // 0 = keep 100% original resolution on Desktop
+        public static readonly int EffectiveReaderDecodeWidth = OperatingSystem.IsAndroid() ? 1440 : MaxReaderDecodeWidth;
+        public static readonly int EffectiveRenderDpi = OperatingSystem.IsAndroid() ? 140 : DefaultRenderDpi;
         public const int MaxPagesPerChapter = 199; // Strictly < 200 pages per chapter
 
         public const double MinZoomLevel = 0.3;

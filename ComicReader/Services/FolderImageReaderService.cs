@@ -143,10 +143,10 @@ namespace ComicReader.Services
                     cancellationToken.ThrowIfCancellationRequested();
                     if (_engine.IsAvailable)
                     {
-                        Bitmap? nativeBmp = _engine.DecodeImageBytes(rawBytes, AppConstants.MaxReaderDecodeWidth);
+                        Bitmap? nativeBmp = _engine.DecodeImageBytes(rawBytes, (uint)AppConstants.EffectiveReaderDecodeWidth);
                         if (nativeBmp is not null) return nativeBmp;
                     }
-                    return ImageHelper.DecodeFromBytes(rawBytes, null);
+                    return ImageHelper.DecodeForReader(rawBytes);
                 }, cancellationToken);
             }
 
@@ -160,7 +160,7 @@ namespace ComicReader.Services
                 int pageIndex,
                 int dpi = AppConstants.DefaultRenderDpi,
                 CancellationToken cancellationToken = default)
-                => RenderCoreAsync(pageIndex, AppConstants.MaxReaderDecodeWidth, cancellationToken);
+                => RenderCoreAsync(pageIndex, AppConstants.EffectiveReaderDecodeWidth, cancellationToken);
 
             private Task<Bitmap?> RenderCoreAsync(int pageIndex, int maxWidth, CancellationToken cancellationToken)
             {
@@ -180,8 +180,8 @@ namespace ComicReader.Services
                     }
 
                     return maxWidth > 0
-                        ? ImageHelper.DecodeFromBytes(bytes, maxWidth)
-                        : ImageHelper.DecodeFromBytes(bytes, null);
+                        ? ImageHelper.DecodeForReader(bytes, maxWidth)
+                        : ImageHelper.DecodeForReader(bytes);
                 }, cancellationToken);
             }
 

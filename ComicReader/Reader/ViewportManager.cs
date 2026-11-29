@@ -18,9 +18,13 @@ namespace ComicReader.Reader
         public const int PreloadAheadCount = 4;
         public const int CompressedWindowRadius = 8;
 
-        private readonly ImageCacheManager _cache = new(keepBehind: PreloadBehindCount, keepAhead: PreloadAheadCount);
+        public static readonly int EffectivePreloadBehind = OperatingSystem.IsAndroid() ? 2 : PreloadBehindCount;
+        public static readonly int EffectivePreloadAhead = OperatingSystem.IsAndroid() ? 3 : PreloadAheadCount;
+        public static readonly int EffectiveCompressedRadius = OperatingSystem.IsAndroid() ? 3 : CompressedWindowRadius;
 
-        public void ConfigureDefaultWindow() => _cache.ConfigureWindow(PreloadBehindCount, PreloadAheadCount);
+        private readonly ImageCacheManager _cache = new(keepBehind: EffectivePreloadBehind, keepAhead: EffectivePreloadAhead);
+
+        public void ConfigureDefaultWindow() => _cache.ConfigureWindow(EffectivePreloadBehind, EffectivePreloadAhead);
 
         public bool Contains(int pageIndex) => _cache.Contains(pageIndex);
         public bool ContainsFull(int pageIndex) => _cache.ContainsFull(pageIndex);
@@ -45,16 +49,18 @@ namespace ComicReader.Reader
                 }
             });
 
-            if (trimLargeBookCaches)
+            if (trimLargeBookCaches || OperatingSystem.IsAndroid())
             {
-                _cache.EvictPreviewsOutsideWindow(centerIndex, 20, 30, (index, fullFallback) =>
+                int previewBehind = OperatingSystem.IsAndroid() ? 8 : 20;
+                int previewAhead = OperatingSystem.IsAndroid() ? 12 : 30;
+                _cache.EvictPreviewsOutsideWindow(centerIndex, previewBehind, previewAhead, (index, fullFallback) =>
                 {
                     if (index >= 0 && index < pages.Count && fullFallback is null)
                     {
                         pages[index].Image = null;
                     }
                 });
-                _cache.EvictCompressedOutsideWindow(centerIndex, CompressedWindowRadius, CompressedWindowRadius);
+                _cache.EvictCompressedOutsideWindow(centerIndex, EffectiveCompressedRadius, EffectiveCompressedRadius);
             }
         }
 

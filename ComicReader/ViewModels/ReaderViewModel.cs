@@ -33,7 +33,9 @@ namespace ComicReader.ViewModels
         private readonly IStorageService _storageService;
         private readonly IBookmarkService _bookmarkService;
         private readonly ViewportManager _imageCache = new();
-        private readonly SemaphoreSlim _preloadConcurrency = new(2, 2);
+        private readonly SemaphoreSlim _preloadConcurrency = OperatingSystem.IsAndroid()
+            ? new(1, 1)
+            : new(2, 2);
         private readonly ConcurrentDictionary<int, byte> _inFlightPages = new();
         private readonly ConcurrentDictionary<int, byte> _inFlightPreviews = new();
         private readonly ConcurrentDictionary<int, byte> _inFlightCompressed = new();
@@ -41,7 +43,7 @@ namespace ComicReader.ViewModels
         private long _windowGeneration;
         private int _activeCenterIndex = -1;
         private int _scrollDirection = 1; // +1 = forward/down, -1 = backward/up
-        private int _lastPdfRenderDpi = AppConstants.DefaultRenderDpi;
+        private int _lastPdfRenderDpi = AppConstants.EffectiveRenderDpi;
         private CancellationTokenSource? _loadPageCts;
         private CancellationTokenSource? _zoomRerenderCts;
         private CancellationTokenSource? _bulkPreloadCts;
@@ -1248,8 +1250,8 @@ namespace ComicReader.ViewModels
                 if (rendered is null)
                 {
                     int renderDpi = session.SupportsDynamicZoomDpi
-                        ? Math.Clamp((int)Math.Round(150.0 * Math.Max(1.0, ZoomLevel)), AppConstants.DefaultRenderDpi, 450)
-                        : AppConstants.DefaultRenderDpi;
+                        ? Math.Clamp((int)Math.Round(150.0 * Math.Max(1.0, ZoomLevel)), AppConstants.EffectiveRenderDpi, 450)
+                        : AppConstants.EffectiveRenderDpi;
                     rendered = await Task.Run(
                         () => session.RenderPageAsync(pageIndex, renderDpi, token),
                         token);
@@ -1315,13 +1317,28 @@ namespace ComicReader.ViewModels
                         await waitForWindowTask.WaitAsync(token).ConfigureAwait(false);
                     }
 
-                    for (int i = 0; i < limit; i++)
+                    int startIdx = 0;
+                    int endIdx = limit - 1;
+
+                    // On Android mobile, cap background preview preloading to nearby window (±8 pages) with gentle pacing
+                    // to avoid 100% multi-core CPU thermal spikes (49°C) when opening chapters.
+                    if (OperatingSystem.IsAndroid())
+                    {
+                        startIdx = Math.Max(0, priorityCenterIndex - 5);
+                        endIdx = Math.Min(Pages.Count - 1, priorityCenterIndex + 10);
+                    }
+
+                    for (int i = startIdx; i <= endIdx; i++)
                     {
                         if (token.IsCancellationRequested || _isClosed) break;
                         if (Math.Abs(i - priorityCenterIndex) <= PreloadBehindCount || _imageCache.ContainsFull(i) || _imageCache.ContainsPreview(i))
                             continue;
 
                         await LoadPreviewPageAsync(i, token).ConfigureAwait(false);
+                        if (OperatingSystem.IsAndroid())
+                        {
+                            await Task.Delay(25, token).ConfigureAwait(false);
+                        }
                     }
                 }
                 catch (OperationCanceledException)

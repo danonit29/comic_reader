@@ -53,9 +53,15 @@ namespace ComicReader.Helpers
                 stream.Position = 0;
             }
 
-            return decodePixelWidth.HasValue
-                ? Bitmap.DecodeToWidth(stream, decodePixelWidth.Value, BitmapInterpolationMode.HighQuality)
-                : new Bitmap(stream);
+            if (decodePixelWidth.HasValue)
+            {
+                BitmapInterpolationMode mode = OperatingSystem.IsAndroid()
+                    ? BitmapInterpolationMode.MediumQuality
+                    : BitmapInterpolationMode.HighQuality;
+                return Bitmap.DecodeToWidth(stream, decodePixelWidth.Value, mode);
+            }
+
+            return new Bitmap(stream);
         }
 
         /// <summary>
@@ -71,12 +77,13 @@ namespace ComicReader.Helpers
         /// Decodes a reader page without upscaling small images, while downscaling oversized scans
         /// above <paramref name="maxPixelWidth"/> so Skia rendering stays smooth and memory stays bounded.
         /// </summary>
-        public static Bitmap DecodeForReader(byte[] bytes, int maxPixelWidth = AppConstants.MaxReaderDecodeWidth)
+        public static Bitmap DecodeForReader(byte[] bytes, int? maxPixelWidth = null)
         {
+            int limit = maxPixelWidth ?? AppConstants.EffectiveReaderDecodeWidth;
             using var memoryStream = new MemoryStream(bytes, writable: false);
             int? originalWidth = TryReadImageWidth(bytes);
-            int? targetWidth = maxPixelWidth > 0 && originalWidth.HasValue && originalWidth.Value > maxPixelWidth
-                ? maxPixelWidth
+            int? targetWidth = limit > 0 && originalWidth.HasValue && originalWidth.Value > limit
+                ? limit
                 : null;
 
             return DecodeFromStream(memoryStream, targetWidth);
@@ -113,6 +120,32 @@ namespace ComicReader.Helpers
                     int segmentLen = (bytes[i + 2] << 8) | bytes[i + 3];
                     if (segmentLen < 2) break;
                     i += 2 + segmentLen;
+                }
+            }
+
+            // WebP RIFF....WEBP (VP8, VP8L, VP8X) width detection
+            if (bytes.Length >= 30 &&
+                bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 &&
+                bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50)
+            {
+                // VP8X (extended): width - 1 is 24-bit LE at bytes 24..26
+                if (bytes[12] == 0x56 && bytes[13] == 0x50 && bytes[14] == 0x38 && bytes[15] == 0x58)
+                {
+                    return 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16));
+                }
+
+                // VP8 (lossy): sync code at 23..25, width at 26..27 (14-bit LE)
+                if (bytes[12] == 0x56 && bytes[13] == 0x50 && bytes[14] == 0x38 && bytes[15] == 0x20 &&
+                    bytes[23] == 0x9D && bytes[24] == 0x01 && bytes[25] == 0x2A)
+                {
+                    return (bytes[26] | (bytes[27] << 8)) & 0x3FFF;
+                }
+
+                // VP8L (lossless): signature 0x2F at byte 20, width - 1 in bits 0..13 at bytes 21..22
+                if (bytes[12] == 0x56 && bytes[13] == 0x50 && bytes[14] == 0x38 && bytes[15] == 0x4C &&
+                    bytes[20] == 0x2F)
+                {
+                    return 1 + ((bytes[21] | (bytes[22] << 8)) & 0x3FFF);
                 }
             }
 

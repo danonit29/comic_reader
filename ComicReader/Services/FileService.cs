@@ -44,6 +44,9 @@ namespace ComicReader.Services
 
         private readonly Func<TopLevel?>? _topLevelProvider;
 
+        /// <inheritdoc />
+        public event Action<string>? ImportProgressChanged;
+
         /// <summary>
         /// Initializes a new instance of the <see cref="FileService"/> class.
         /// </summary>
@@ -55,6 +58,11 @@ namespace ComicReader.Services
         /// <inheritdoc />
         public async Task<IReadOnlyList<string>> PickComicFilesAsync()
         {
+            if (OperatingSystem.IsAndroid() && App.EnsureAndroidStoragePermissionAsync is not null)
+            {
+                await App.EnsureAndroidStoragePermissionAsync();
+            }
+
             IStorageProvider? storageProvider = await GetStorageProviderAsync();
             if (storageProvider is null || !storageProvider.CanOpen)
             {
@@ -70,9 +78,19 @@ namespace ComicReader.Services
                     : new[] { ComicFileType }
             });
 
+            if (files.Count == 0)
+            {
+                return Array.Empty<string>();
+            }
+
             var resolvedPaths = new List<string>(files.Count);
             foreach (IStorageFile file in files)
             {
+                string displayName = string.IsNullOrWhiteSpace(file.Name) ? "comic" : file.Name;
+                ImportProgressChanged?.Invoke(OperatingSystem.IsAndroid()
+                    ? $"Đang import comic '{displayName}'..."
+                    : $"Importing {displayName}...");
+
                 string? localPath = await ResolveLocalFilePathAsync(file, "ImportedComics");
                 if (!string.IsNullOrWhiteSpace(localPath))
                 {
@@ -86,6 +104,11 @@ namespace ComicReader.Services
         /// <inheritdoc />
         public async Task<string?> PickFolderAsync()
         {
+            if (OperatingSystem.IsAndroid() && App.EnsureAndroidStoragePermissionAsync is not null)
+            {
+                await App.EnsureAndroidStoragePermissionAsync();
+            }
+
             IStorageProvider? storageProvider = await GetStorageProviderAsync();
             if (storageProvider is null || !storageProvider.CanPickFolder)
             {
@@ -103,6 +126,11 @@ namespace ComicReader.Services
             {
                 return null;
             }
+
+            string displayName = string.IsNullOrWhiteSpace(picked.Name) ? "folder" : picked.Name;
+            ImportProgressChanged?.Invoke(OperatingSystem.IsAndroid()
+                ? $"Đang import folder '{displayName}'..."
+                : $"Importing folder '{displayName}'...");
 
             return await ResolveLocalFolderPathAsync(picked);
         }
@@ -149,6 +177,11 @@ namespace ComicReader.Services
         /// <inheritdoc />
         public ComicFormat DetectFormat(string filePath)
         {
+            if (string.IsNullOrWhiteSpace(filePath))
+            {
+                return ComicFormat.Unknown;
+            }
+
             string extension = Path.GetExtension(filePath);
 
             if (extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase))
@@ -164,6 +197,40 @@ namespace ComicReader.Services
             if (extension.Equals(".zip", StringComparison.OrdinalIgnoreCase))
             {
                 return ComicFormat.Zip;
+            }
+
+            // Fallback: Sniff file magic bytes in case Android SAF stripped the file extension
+            return DetectFormatFromMagicBytes(filePath);
+        }
+
+        private static ComicFormat DetectFormatFromMagicBytes(string filePath)
+        {
+            try
+            {
+                if (!File.Exists(filePath)) return ComicFormat.Unknown;
+                Span<byte> header = stackalloc byte[8];
+                using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                int read = fs.Read(header);
+                if (read < 4) return ComicFormat.Unknown;
+
+                // ZIP / CBZ magic header: PK\x03\x04 or PK\x05\x06 or PK\x07\x08
+                if (header[0] == 0x50 && header[1] == 0x4B &&
+                    ((header[2] == 0x03 && header[3] == 0x04) ||
+                     (header[2] == 0x05 && header[3] == 0x06) ||
+                     (header[2] == 0x07 && header[3] == 0x08)))
+                {
+                    return ComicFormat.Zip;
+                }
+
+                // PDF magic header: %PDF
+                if (header[0] == 0x25 && header[1] == 0x50 && header[2] == 0x44 && header[3] == 0x46)
+                {
+                    return ComicFormat.Pdf;
+                }
+            }
+            catch
+            {
+                // Ignore read errors
             }
 
             return ComicFormat.Unknown;
@@ -244,6 +311,15 @@ namespace ComicReader.Services
                 return localPath;
             }
 
+            if (OperatingSystem.IsAndroid() && file.Path is not null)
+            {
+                string? directPath = App.ResolveAndroidUriToLocalPath?.Invoke(file.Path.ToString());
+                if (!string.IsNullOrWhiteSpace(directPath) && File.Exists(directPath))
+                {
+                    return directPath;
+                }
+            }
+
             string fileName = SanitizeFileName(file.Name);
             if (string.IsNullOrWhiteSpace(fileName))
             {
@@ -256,7 +332,32 @@ namespace ComicReader.Services
             string destPath = Path.Combine(destFolder, fileName);
 
             await CopyStorageFileToPathAsync(file, destPath);
-            return File.Exists(destPath) ? destPath : null;
+            if (!File.Exists(destPath))
+            {
+                return null;
+            }
+
+            // Ensure extension exists if SAF provider stripped it so readers recognize format
+            if (string.IsNullOrWhiteSpace(Path.GetExtension(destPath)))
+            {
+                ComicFormat detected = DetectFormatFromMagicBytes(destPath);
+                string? extToAppend = detected switch
+                {
+                    ComicFormat.Zip => ".zip",
+                    ComicFormat.Cbz => ".cbz",
+                    ComicFormat.Pdf => ".pdf",
+                    _ => null
+                };
+
+                if (extToAppend is not null)
+                {
+                    string renamedPath = destPath + extToAppend;
+                    File.Move(destPath, renamedPath, overwrite: true);
+                    destPath = renamedPath;
+                }
+            }
+
+            return destPath;
         }
 
         private async Task<string?> ResolveLocalFolderPathAsync(IStorageFolder folder)
@@ -265,6 +366,15 @@ namespace ComicReader.Services
             if (!string.IsNullOrWhiteSpace(localPath) && Directory.Exists(localPath))
             {
                 return localPath;
+            }
+
+            if (OperatingSystem.IsAndroid() && folder.Path is not null)
+            {
+                string? directPath = App.ResolveAndroidUriToLocalPath?.Invoke(folder.Path.ToString());
+                if (!string.IsNullOrWhiteSpace(directPath) && Directory.Exists(directPath))
+                {
+                    return directPath;
+                }
             }
 
             string folderName = SanitizeFileName(folder.Name);
@@ -281,11 +391,25 @@ namespace ComicReader.Services
                 folderName);
             Directory.CreateDirectory(destRoot);
 
-            await CopyStorageFolderRecursiveAsync(folder, destRoot);
+            int copiedCount = 0;
+            await CopyStorageFolderRecursiveAsync(folder, destRoot, folderName, () =>
+            {
+                copiedCount++;
+                if (copiedCount == 1 || copiedCount % 5 == 0)
+                {
+                    ImportProgressChanged?.Invoke(OperatingSystem.IsAndroid()
+                        ? $"Đang import folder '{folderName}': {copiedCount} tệp..."
+                        : $"Importing folder '{folderName}': {copiedCount} file(s)...");
+                }
+            });
             return destRoot;
         }
 
-        private async Task CopyStorageFolderRecursiveAsync(IStorageFolder sourceFolder, string destinationDir)
+        private async Task CopyStorageFolderRecursiveAsync(
+            IStorageFolder sourceFolder,
+            string destinationDir,
+            string rootFolderName,
+            Action onFileCopied)
         {
             Directory.CreateDirectory(destinationDir);
 
@@ -296,21 +420,34 @@ namespace ComicReader.Services
                     string subName = SanitizeFileName(subFolder.Name);
                     if (!string.IsNullOrWhiteSpace(subName))
                     {
-                        await CopyStorageFolderRecursiveAsync(subFolder, Path.Combine(destinationDir, subName));
+                        await CopyStorageFolderRecursiveAsync(
+                            subFolder,
+                            Path.Combine(destinationDir, subName),
+                            rootFolderName,
+                            onFileCopied);
                     }
                 }
                 else if (item is IStorageFile subFile)
                 {
                     string fileName = SanitizeFileName(subFile.Name);
-                    if (string.IsNullOrWhiteSpace(fileName) || !IsSupportedFolderItemExtension(fileName))
+                    if (string.IsNullOrWhiteSpace(fileName))
                     {
                         continue;
                     }
 
                     string destFile = Path.Combine(destinationDir, fileName);
+                    if (!IsSupportedFolderItemExtension(fileName))
+                    {
+                        continue;
+                    }
+
                     if (!File.Exists(destFile))
                     {
                         await CopyStorageFileToPathAsync(subFile, destFile);
+                        if (File.Exists(destFile))
+                        {
+                            onFileCopied();
+                        }
                     }
                 }
             }
@@ -327,11 +464,7 @@ namespace ComicReader.Services
                     await src.CopyToAsync(dst);
                 }
 
-                if (File.Exists(destinationPath))
-                {
-                    File.Delete(destinationPath);
-                }
-                File.Move(tempPath, destinationPath);
+                File.Move(tempPath, destinationPath, overwrite: true);
             }
             catch
             {

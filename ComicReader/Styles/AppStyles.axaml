@@ -167,6 +167,9 @@
     <Style Selector="Border.comic-card:pressed">
         <Setter Property="RenderTransform" Value="scale(0.97, 0.97)" />
     </Style>
+    <Style Selector="Border.comic-card.mobile-flat">
+        <Setter Property="BoxShadow" Value="0 0 0 0 Transparent" />
+    </Style>
 
     <!-- Hover-Reveal Overlay Action Container on Comic Cards -->
     <Style Selector="StackPanel.card-overlay-actions">

@@ -103,6 +103,7 @@ namespace ComicReader.ViewModels
         [RelayCommand]
         public async Task ImportFolderAsync()
         {
+            IsImporting = true;
             try
             {
                 string? folderPath = await _fileService.PickFolderAsync();
@@ -116,7 +117,6 @@ namespace ComicReader.ViewModels
                     folderName = normalizedFolderPath;
                 }
 
-                IsImporting = true;
                 string startingMsg = OperatingSystem.IsAndroid()
                     ? $"Đang import folder '{folderName}'..."
                     : $"Importing folder '{folderName}'...";

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Avalonia.Media.Imaging;
@@ -10,6 +11,10 @@ namespace ComicReader.Services.Interfaces
     /// </summary>
     public interface IFileService
     {
+        /// <summary>
+        /// Raised to report live import progress while resolving or copying selected files/folders.
+        /// </summary>
+        event Action<string>? ImportProgressChanged;
         /// <summary>
         /// Opens a native file picker allowing the user to select one or more comics.
         /// </summary>
